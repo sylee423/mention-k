@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Mention-k answers</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lato:ital,wght@0,300;0,400;0,700;0,900;1,400&display=swap">
+<script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
 <style>
 /* Layout: white talk slides. The interactive part is a two-column grid that fits one laptop
    screen: the street and the reply probabilities on top, the map of the respondent's two
@@ -172,6 +173,9 @@ footer { font-weight: 300; font-size: 15px; color: var(--cite); max-width: 920px
 .controls .bval { font-weight: 900; color: var(--best); font-variant-numeric: tabular-nums; }
 .controls .note { color: var(--cite); }
 .controls .knows { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+details.code { max-width: 920px; font-size: 15px; color: var(--charcoal); }
+details.code summary { cursor: pointer; font-weight: 700; }
+details.code pre { overflow-x: auto; background: var(--panel); padding: 16px; font-size: 13px; line-height: 1.45; }
 @media (prefers-reduced-motion: reduce) { .chart .who, .chart .grip, .map .grip, .map .mark { transition: none; } }
 
 /* on a short laptop screen the two columns narrow until both rows fit the height */
@@ -361,8 +365,297 @@ footer { font-weight: 300; font-size: 15px; color: var(--cite); max-width: 920px
   </section>
 
   <footer>Blackwell, 1953; Groenendijk &amp; Stokhof, 1984; van Rooy, 2003; Ciardelli, Groenendijk, &amp; Roelofsen, 2018; Hawkins, Tsvilodub, Bergey, Goodman, &amp; Franke, 2025; Lee &amp; Hawkins, 2026</footer>
+
+  <details class="code">
+    <summary>model.py, the code that computes every number on this page</summary>
+    <pre><code id="model-view"></code></pre>
+  </details>
 </div>
 
+<script type="text/plain" id="model-py">"""
+Mention-k answer model: how many places does a respondent name?
+
+A questioner asks "Where's a good place to work out?". Three places (Campus,
+Corner, Crosstown) sit along a street. The respondent chooses which of them to
+name. This module computes the respondent's distribution over replies.
+
+The respondent is the R0 of Lee & Hawkins (2026, CogSci), extended with the
+action-relevance term of Hawkins et al. (2025, Phil. Trans. B):
+
+    U(r) = (1 - beta) * -KL(L0(.|r) || P_kappa)          informativity  (L&H eq. 5)
+           + beta * E_x[ V(r; x) ]                         action relevance (HTBGF eq. 2.5)
+           - length_cost * |r|                             cost
+    R1(r) ∝ exp(alpha * U(r))
+
+At beta = 0 this is exactly the Lee & Hawkins respondent: mention-some can
+only come from the respondent's partial knowledge. At beta > 0 a second route
+opens up: a fully informed respondent can name fewer places because only some
+are useful, given its uncertainty about where the questioner is (x).
+
+DESIGN:
+- Worlds and replies are bitmasks over the three places, enumerated exactly
+  (2^3 = 8 of each), as in wh-questions-bitmask.py from the CogSci paper.
+- Every quantity is computed directly from its definition by summing over
+  worlds. Nothing relies on a closed-form shortcut; test_model.py checks the
+  shortcuts against these definitions instead.
+- The viz (viz/index.html) runs this file in the browser via Pyodide, so the
+  numbers on the page come from this code and nothing else.
+"""
+
+from dataclasses import dataclass
+
+import numpy as np
+
+# === THE WORLD ===
+
+N_PLACES = 3
+NAMES = ("Campus", "Corner", "Crosstown")
+
+# A world w is a bitmask: bit i is 1 if place i has a gym.
+# A reply r is a bitmask: bit i is 1 if the reply names place i.
+WORLDS = np.arange(2 ** N_PLACES)
+REPLIES = np.arange(2 ** N_PLACES)
+
+
+def to_bits(x: int) -> np.ndarray:
+    """Bitmask -> array of 0/1 indicators, one per place."""
+    return np.array([(x >> i) & 1 for i in range(N_PLACES)])
+
+
+WORLD_BITS = np.array([to_bits(w) for w in WORLDS])   # (world, place)
+REPLY_BITS = np.array([to_bits(r) for r in REPLIES])  # (reply, place)
+REPLY_SIZE = REPLY_BITS.sum(axis=1)                   # (reply,) number of places named
+
+
+def meaning(r: int, w: int) -> bool:
+    """
+    Literal meaning: reply r is true in world w iff every place it names has a gym.
+
+    The empty reply ("I can't recommend one") names nothing and is true in every
+    world, so it leaves the listener at the prior. (In Lee & Hawkins, 2026, the
+    empty reply instead asserted that no vial had the property.)
+    """
+    return (r & w) == r
+
+
+MEANING = np.array([[meaning(r, w) for w in WORLDS] for r in REPLIES], dtype=float)  # (reply, world)
+
+
+@dataclass(frozen=True)
+class Scenario:
+    """
+    One situation: where the places are, and what the respondent knows.
+
+    positions: location of each place on the street [0, 1]
+    x0:        where the respondent thinks the questioner most likely is
+    sigma:     respondent's uncertainty about the questioner's position (sd)
+    known:     for each place, does the respondent know it has a gym?
+    prior:     everyone's prior probability that a place has a gym (L&H's P_C)
+    """
+    positions: tuple = (0.25, 0.47, 0.9)
+    x0: float = 0.35
+    sigma: float = 0.12
+    known: tuple = (True, True, True)
+    prior: float = 0.5
+
+
+@dataclass
+class Model:
+    """
+    Hyperparameters:
+        alpha:       rationality of both the questioner's policy and the respondent
+                     (one alpha, as fit in Lee & Hawkins, 2026)
+        gamma:       respondent's confidence about a place it knows (L&H's gamma)
+        length_cost: cost per place named (L&H's lambda)
+        beta:        weight on action relevance vs. informativity (HTBGF's beta)
+        n_grid:      points used to integrate over the questioner's position
+    """
+    alpha: float = 4.8
+    gamma: float = 0.92
+    length_cost: float = 0.1
+    beta: float = 0.8
+    n_grid: int = 61
+
+    # === PUBLIC API ===
+
+    def respondent(self, sc: Scenario) -> np.ndarray:
+        """R1(r) for every reply r. Shape (reply,)."""
+        return softmax(self.alpha * self.utility(sc))
+
+    def utility(self, sc: Scenario) -> np.ndarray:
+        """U(r) for every reply r. Shape (reply,)."""
+        return ((1 - self.beta) * -self.kl(sc)
+                + self.beta * self.relevance(sc)
+                - self.length_cost * REPLY_SIZE)
+
+    # === INFORMATIVITY (Lee & Hawkins eqs. 3-5) ===
+
+    def world_prior(self, sc: Scenario) -> np.ndarray:
+        """P(w): each place independently has a gym with probability sc.prior."""
+        return np.prod(np.where(WORLD_BITS == 1, sc.prior, 1 - sc.prior), axis=1)
+
+    def literal_listener(self, sc: Scenario) -> np.ndarray:
+        """L0(w | r) ∝ [[r]](w) P(w)  (L&H eq. 4). Shape (reply, world)."""
+        joint = MEANING * self.world_prior(sc)
+        return joint / joint.sum(axis=1, keepdims=True)
+
+    def respondent_belief(self, sc: Scenario) -> np.ndarray:
+        """
+        P_kappa(w)  (L&H eq. 3). Shape (world,).
+
+        Independent per place: gamma for a place the respondent knows has a gym,
+        the prior otherwise.
+        """
+        p = np.where(np.array(sc.known), self.gamma, sc.prior)          # (place,)
+        return np.prod(np.where(WORLD_BITS == 1, p, 1 - p), axis=1)
+
+    def kl(self, sc: Scenario) -> np.ndarray:
+        """KL(L0(.|r) || P_kappa) for every reply r  (L&H eq. 5). Shape (reply,)."""
+        L0 = self.literal_listener(sc)
+        P = self.respondent_belief(sc)
+        terms = np.where(L0 > 0, L0 * np.log(np.where(L0 > 0, L0, 1) / P), 0.0)
+        return terms.sum(axis=1)
+
+    # === ACTION RELEVANCE (Hawkins et al. 2025, eq. 2.2; L&H eqs. 6, 8) ===
+
+    def payoff(self, sc: Scenario, xs: np.ndarray) -> np.ndarray:
+        """
+        u(a_i, w; x) = w_i * (1 - |x - g_i|): going to place i pays off only if it
+        has a gym, less the distance travelled. Shape (position, action, world).
+        """
+        closeness = 1 - np.abs(xs[:, None] - np.array(sc.positions)[None, :])  # (position, action)
+        return closeness[:, :, None] * WORLD_BITS.T[None, :, :]
+
+    def value(self, sc: Scenario, xs: np.ndarray) -> np.ndarray:
+        """
+        V(r; x): expected payoff of the questioner's softmax policy after hearing r,
+        under the listener's posterior L0(.|r)  (L&H eqs. 6 and 8). Shape (position, reply).
+        """
+        eu = np.einsum("rw,xaw->xra", self.literal_listener(sc), self.payoff(sc, xs))
+        policy = softmax(self.alpha * eu, axis=-1)                       # over actions
+        return (policy * eu).sum(axis=-1)
+
+    def position_belief(self, sc: Scenario):
+        """
+        The respondent's belief about where the questioner is: Normal(x0, sigma),
+        truncated to the street and discretized. Returns (positions, weights).
+        """
+        if sc.sigma < 1e-3:
+            return np.array([sc.x0]), np.array([1.0])
+        xs = np.linspace(0, 1, self.n_grid)
+        w = np.exp(-0.5 * ((xs - sc.x0) / sc.sigma) ** 2)
+        return xs, w / w.sum()
+
+    def relevance(self, sc: Scenario) -> np.ndarray:
+        """E_x[V(r; x)] under the respondent's belief about x. Shape (reply,)."""
+        xs, w = self.position_belief(sc)
+        return w @ self.value(sc, xs)
+
+
+# === HELPERS ===
+
+def softmax(z: np.ndarray, axis: int = -1) -> np.ndarray:
+    z = z - z.max(axis=axis, keepdims=True)
+    e = np.exp(z)
+    return e / e.sum(axis=axis, keepdims=True)
+
+
+def phrase(r: int) -> str:
+    names = [NAMES[i] for i in range(N_PLACES) if (r >> i) & 1]
+    if not names:
+        return "none"
+    return "all three" if len(names) == N_PLACES else " or ".join(names)
+
+
+def main():
+    import argparse
+    ap = argparse.ArgumentParser(description="Print the respondent's distribution over replies.")
+    ap.add_argument("--positions", type=float, nargs=3, default=Scenario.positions)
+    ap.add_argument("--x0", type=float, default=Scenario.x0)
+    ap.add_argument("--sigma", type=float, default=Scenario.sigma)
+    ap.add_argument("--beta", type=float, default=Model.beta)
+    ap.add_argument("--length-cost", type=float, default=Model.length_cost)
+    ap.add_argument("--unknown", nargs="*", default=[], choices=NAMES,
+                    help="places the respondent does not know about")
+    args = ap.parse_args()
+
+    model = Model(beta=args.beta, length_cost=args.length_cost)
+    sc = Scenario(positions=tuple(args.positions), x0=args.x0, sigma=args.sigma,
+                  known=tuple(n not in args.unknown for n in NAMES))
+    kl, rel, u, pr = model.kl(sc), model.relevance(sc), model.utility(sc), model.respondent(sc)
+    print(f"{'reply':24s} {'KL':>6s} {'relev':>6s} {'U':>7s} {'R1':>6s}")
+    for r in sorted(REPLIES, key=lambda r: -pr[r]):
+        print(f"{phrase(r):24s} {kl[r]:6.3f} {rel[r]:6.3f} {u[r]:7.3f} {pr[r]:6.3f}")
+
+
+if __name__ == "__main__":
+    main()
+</script>
+<script type="text/plain" id="bridge-py">"""
+What the viz asks of the model. Runs in the browser via Pyodide, next to model.py.
+
+The page sends the current settings as JSON and gets back every number it
+draws. Nothing here adds to the model: it only calls model.py and reshapes
+the results.
+"""
+
+import json
+
+import numpy as np
+
+from model import REPLY_SIZE, Model, Scenario, softmax
+
+# The map's axes: cost of naming a place (x) by uncertainty about the questioner (y).
+MAP_COSTS = np.linspace(0, 0.4, 201)
+MAP_SIGMAS = np.linspace(0, 0.3, 109)
+
+# When two replies tie, prefer this order (shorter replies first), so the
+# "most probable reply" is well defined.
+TIE_ORDER = [1, 2, 4, 3, 5, 6, 7, 0]
+
+
+def best_reply(utility: np.ndarray) -> int:
+    """The highest-utility reply, breaking ties by TIE_ORDER."""
+    return TIE_ORDER[int(np.argmax(utility[..., TIE_ORDER]))]
+
+
+def size_map(model: Model, sc: Scenario) -> list:
+    """
+    How many places the most probable reply names, for every (sigma, cost) on the
+    map. Cost enters U linearly, so U is computed once per sigma and the cost
+    term is added on a grid. Shape (sigma, cost).
+    """
+    sizes = []
+    for sigma in MAP_SIGMAS:
+        s = Scenario(sc.positions, sc.x0, float(sigma), sc.known, sc.prior)
+        base = (1 - model.beta) * -model.kl(s) + model.beta * model.relevance(s)   # (reply,)
+        u = base[None, :] - MAP_COSTS[:, None] * REPLY_SIZE[None, :]              # (cost, reply)
+        best = np.array(TIE_ORDER)[np.argmax(u[:, TIE_ORDER], axis=1)]
+        sizes.append(REPLY_SIZE[best].tolist())
+    return sizes
+
+
+def viz_state(params_json: str) -> str:
+    p = json.loads(params_json)
+    model = Model(beta=p["beta"], length_cost=p["cost"])
+    sc = Scenario(positions=tuple(p["positions"]), x0=p["x0"], sigma=p["sigma"],
+                  known=tuple(p["known"]))
+    kl, rel, u = model.kl(sc), model.relevance(sc), model.utility(sc)
+    out = {
+        "kl": kl.tolist(),
+        "relevance": rel.tolist(),
+        "utility": u.tolist(),
+        "probs": softmax(model.alpha * u).tolist(),
+        "best": best_reply(u),
+        "size": REPLY_SIZE.tolist(),
+        "alpha": model.alpha,
+        "gamma": model.gamma,
+    }
+    if p.get("with_map"):
+        out["map"] = {"costs": MAP_COSTS.tolist(), "sigmas": MAP_SIGMAS.tolist(),
+                      "sizes": size_map(model, sc)}
+    return json.dumps(out)
+</script>
 <script>
 (function () {
   var NS = "http://www.w3.org/2000/svg";
@@ -427,70 +720,20 @@ footer { font-weight: 300; font-size: 15px; color: var(--cite); max-width: 920px
       function (v) { bEl.value = Math.min(Number(bEl.max), Math.abs(v - x0)); });
   });
 
-  /* ---- the model (mirrors model.py; see README.md for the equations) ----
-     A world says which of the three places has a gym. The literal listener L0 starts uniform and
-     conditions on the literal truth of a reply S, so named gyms become certain and unnamed ones stay
-     at 0.5 (Lee & Hawkins, 2026, eq. 4). The respondent's belief P_kappa is independent per gym:
-     GAMMA for a gym it knows about, 0.5 otherwise (their eq. 3). Informativity is
-     -KL(L0(.|S) || P_kappa) (their eq. 5).
-     The questioner's decision problem is which gym to go to: a gym that exists pays 1 less the
-     distance from the questioner at x. The questioner acts by softmax over expected utility under L0,
-     and V(S; x) is the expected payoff of that policy (their eqs. 6 and 8). The respondent does not
-     know x: its belief is normal around x0 with standard deviation sigma, cut to the street.
-     U(S) = (1 - beta) * -KL + beta * E_x[V(S; x)] - cost * |S|, and R1(S) is a softmax of U with ALPHA.
-     At beta = 0 this is the Lee & Hawkins respondent R0; beta > 0 adds the action-relevance term of
-     Hawkins et al. (2025). One ALPHA, fit by Lee & Hawkins, serves the questioner and the respondent.
-     Replies are bit masks over the three gyms. */
-  var ALPHA = 4.8, GAMMA = 0.92, GRID = 60;
+  /* ---- the model ----
+     Every number on this page comes from model.py, run in the browser by Pyodide (the code is
+     printed at the bottom of the page). compute() sends the current settings to viz_state in
+     bridge.py and gets back, for each reply, its KL, action relevance, utility and probability,
+     the most probable reply, and, when asked, the map. */
+  var REPLIES = [1, 2, 4, 3, 5, 6, 7, 0];   /* the order the bars are listed in */
   var known = [true, true, true];
+  var vizState = null, drawn = "";
   function beta() { return Number(document.getElementById("beta").value); }
-  function klOf(S) {
-    var t = 0;
-    for (var i = 0; i < 3; i++) {
-      var p = known[i] ? GAMMA : 0.5;
-      t += (S >> i) & 1 ? Math.log(1 / p) : 0.5 * Math.log(0.5 / p) + 0.5 * Math.log(0.5 / (1 - p));
-    }
-    return t;
+  function compute(withMap) {
+    return JSON.parse(vizState(JSON.stringify({
+      positions: pos, x0: x0, sigma: Number(bEl.value), cost: Number(cEl.value),
+      beta: beta(), known: known, with_map: withMap })));
   }
-  var REPLIES = [1, 2, 4, 3, 5, 6, 7, 0];
-  function size(m) { var k = 0; while (m) { k += m & 1; m >>= 1; } return k; }
-  function softmax(xs, a) {
-    var top = Math.max.apply(null, xs), e = xs.map(function (x) { return Math.exp(a * (x - top)); });
-    var z = e.reduce(function (s, x) { return s + x; }, 0);
-    return e.map(function (x) { return x / z; });
-  }
-  /* the value of the decision problem for a questioner at x after the reply S */
-  function valueAt(x, S) {
-    var eu = pos.map(function (g, i) { return ((S >> i) & 1 ? 1 : 0.5) * (1 - Math.abs(x - g)); });
-    var pol = softmax(eu, ALPHA), v = 0;
-    pol.forEach(function (p, i) { v += p * eu[i]; });
-    return v;
-  }
-  var table = [], tableKey = "";
-  function values() {                    /* valueAt on a grid of positions, kept until a gym moves */
-    var key = pos.join(",");
-    if (key !== tableKey) {
-      table = [];
-      for (var i = 0; i <= GRID; i++) { table.push([]); for (var S = 0; S < 8; S++) table[i].push(valueAt(i / GRID, S)); }
-      tableKey = key;
-    }
-    return table;
-  }
-  /* for each reply: the KL of the listener's updated belief from the respondent's, and the
-     expected value of the decision problem over the respondent's belief about x */
-  function terms(sigma) {
-    var t = values(), w = [], z = 0, out = [], i;
-    if (sigma >= 1e-3) for (i = 0; i <= GRID; i++) { w.push(Math.exp(-0.5 * Math.pow((i / GRID - x0) / sigma, 2))); z += w[i]; }
-    for (var S = 0; S < 8; S++) {
-      var rel = 0;
-      if (sigma < 1e-3) rel = valueAt(x0, S);
-      else for (i = 0; i <= GRID; i++) rel += w[i] / z * t[i][S];
-      out.push({ kl: klOf(S), rel: rel, k: size(S) });
-    }
-    return out;
-  }
-  function scores(ts, wc) { var b = beta(); return ts.map(function (t) { return (1 - b) * -t.kl + b * t.rel - wc * t.k; }); }
-  function best(sc) { var m = REPLIES[0]; REPLIES.forEach(function (r) { if (sc[r] > sc[m] + 1e-12) m = r; }); return m; }
   function gymsOf(m) { return [0, 1, 2].filter(function (g) { return (m >> g) & 1; }); }
   function phrase(m) {
     var n = gymsOf(m).map(function (g) { return NAMES[g]; });
@@ -513,9 +756,13 @@ footer { font-weight: 300; font-size: 15px; color: var(--cite); max-width: 920px
   });
 
   function run() {
+    if (!vizState) return;
     var wc = Number(cEl.value), sigma = Number(bEl.value);
     document.getElementById("betaval").textContent = fmt(beta());
-    var ts = terms(sigma), sc = scores(ts, wc), pr = softmax(sc, ALPHA), top = best(sc), named = gymsOf(top);
+    var key = pos.join(",") + "," + x0 + "," + beta() + "," + known.join(",");
+    var st = compute(key !== drawn);
+    drawn = key;
+    var pr = st.probs, top = st.best, named = gymsOf(top);
     REPLIES.forEach(function (m, r) {
       var row = barRows[r];
       row.label.textContent = phrase(m);
@@ -596,13 +843,13 @@ footer { font-weight: 300; font-size: 15px; color: var(--cite); max-width: 920px
     document.getElementById("bubble").setAttribute("width", (len > 0 ? len : words.length * 13) + 39);
     document.getElementById("costval").textContent = fmt(wc);
     /* the three terms of the equation, worked out for the reply in the bubble */
-    var bt = beta(), info = -(1 - bt) * ts[top].kl, rel = bt * ts[top].rel, cost = wc * ts[top].k;
+    var bt = beta(), info = -(1 - bt) * st.kl[top], rel = bt * st.relevance[top], cost = wc * st.size[top];
     function signed(x) { return (x < 0 ? "−" : "+") + fmt(Math.abs(x)); }
-    document.getElementById("calc-info").textContent = fmt(1 - bt) + " · (−" + fmt(ts[top].kl) + ")";
+    document.getElementById("calc-info").textContent = fmt(1 - bt) + " · (−" + fmt(st.kl[top]) + ")";
     document.getElementById("val-info").textContent = signed(info);
-    document.getElementById("calc-rel").textContent = fmt(bt) + " · " + fmt(ts[top].rel);
+    document.getElementById("calc-rel").textContent = fmt(bt) + " · " + fmt(st.relevance[top]);
     document.getElementById("val-rel").textContent = signed(rel);
-    document.getElementById("calc-cost").textContent = fmt(wc) + " · " + ts[top].k;
+    document.getElementById("calc-cost").textContent = fmt(wc) + " · " + st.size[top];
     document.getElementById("val-cost").textContent = signed(-cost);
     document.getElementById("calc-sum").textContent = "U(" + phrase(top) + ") =";
     document.getElementById("val-sum").textContent = signed(info + rel - cost).replace("+", "");
@@ -611,7 +858,7 @@ footer { font-weight: 300; font-size: 15px; color: var(--cite); max-width: 920px
     track.setAttribute("x1", CX0); track.setAttribute("x2", CX0 + CW);
     document.getElementById("c-grip").setAttribute("transform", "translate(" + (CX0 + wc / WMAX * CW) + " 75)");
     views(named);
-    drawMap(wc, sigma);
+    drawMap(wc, sigma, st.map);
   }
 
   /* Four pictures of the same eight worlds, one in each box of the diagram. A circle holds the
@@ -669,52 +916,41 @@ footer { font-weight: 300; font-size: 15px; color: var(--cite); max-width: 920px
   var RLABELS = ["none", "one gym", "two gyms", "all three"];
   function mx(wc) { return MX0 + wc / WMAX * (MX1 - MX0); }
   function my(sigma) { return MY1 - sigma / SMAX * (MY1 - MY0); }
-  /* the size of the most probable reply on an nx by ny grid over the map */
-  function sizes(nx, ny) {
-    var g = [];
-    for (var a = 0; a < nx; a++) g.push([]);
-    for (var b = 0; b < ny; b++) {
-      var ts = terms((b + 0.5) / ny * SMAX);
-      for (a = 0; a < nx; a++) g[a].push(ts[best(scores(ts, (a + 0.5) / nx * WMAX))].k);
-    }
-    return g;
-  }
-  var drawn = "";
-  function drawRegions(px, py) {
+  /* The map comes from model.py (bridge.size_map): for each uncertainty (row) and cost (column),
+     how many places the most probable reply names. At a fixed uncertainty that number only falls
+     as the cost rises, so the replies naming at least j places end at one cost per row; each
+     region is drawn from those costs, over the regions that name fewer. */
+  function drawRegions(px, py, map) {
     regions.textContent = "";
-    /* At a fixed uncertainty the most probable reply only gets shorter as the cost rises, so the
-       replies that name at least j gyms end at one cost, found by bisection. Each region is drawn
-       from those costs, row by row, over the regions that name fewer. */
-    var ROWS = 108, STEPS = 22, edge = [[], [], []], a, b, j;
-    function atLeast(ts, wc, j) { return ts[best(scores(ts, wc))].k >= j; }
-    for (b = 0; b <= ROWS; b++) {
-      var sigma = b / ROWS * SMAX, ts = terms(sigma);
+    var S = map.sizes, C = map.costs, nC = C.length, edge = [[], [], []], b, j;
+    for (b = 0; b < S.length; b++) {
       for (j = 1; j <= 3; j++) {
-        var lo = 0, hi = WMAX;
-        if (!atLeast(ts, 0, j)) hi = 0;
-        else if (atLeast(ts, WMAX, j)) lo = WMAX;
-        else for (var it = 0; it < STEPS; it++) { var mid = (lo + hi) / 2; if (atLeast(ts, mid, j)) lo = mid; else hi = mid; }
-        edge[j - 1].push(mx((lo + hi) / 2).toFixed(1) + " " + my(sigma).toFixed(1));
+        var a = -1;
+        while (a + 1 < nC && S[b][a + 1] >= j) a++;
+        var c = a < 0 ? 0 : a === nC - 1 ? WMAX : (C[a] + C[a + 1]) / 2;
+        edge[j - 1].push(mx(c).toFixed(1) + " " + my(map.sigmas[b]).toFixed(1));
       }
     }
     for (j = 1; j <= 3; j++)
       regions.appendChild(el("path", { "class": "region r" + j, d: "M" + (MX0 - 4) + " " + (MY1 + 4) + " L" + (MX0 - 4) + " " + MY1 + " L" + edge[j - 1].join(" L") + " L" + (MX0 - 4) + " " + MY0 + " Z" }));
-    /* put each label where its region has the most room */
+    /* put each label where its region has the most room, on a coarser copy of the grid */
     var rlabels = document.getElementById("rlabels");
     rlabels.textContent = "";
-    var NX = 53, NY = 25, cw = (MX1 - MX0) / NX, ch = (MY1 - MY0) / NY, grid = sizes(NX, NY);
+    var STEP = 4, NX = Math.floor((nC - 1) / STEP) + 1, NY = Math.floor((S.length - 1) / STEP) + 1;
+    var cw = (MX1 - MX0) / (NX - 1), ch = (MY1 - MY0) / (NY - 1), grid = [], a2, b2;
+    for (a2 = 0; a2 < NX; a2++) { grid.push([]); for (b2 = 0; b2 < NY; b2++) grid[a2].push(S[b2 * STEP][a2 * STEP]); }
     function runLen(a, b, da, db) { var n = 0, v = grid[a][b]; a += da; b += db; while (a >= 0 && a < NX && b >= 0 && b < NY && grid[a][b] === v) { n++; a += da; b += db; } return n; }
     for (var r = 0; r < 4; r++) {
       var spot = null, need = RLABELS[r].length * 4.6 + 8;
-      for (a = 0; a < NX; a++) for (b = 0; b < NY; b++) if (grid[a][b] === r) {
-        var h = (Math.min(runLen(a, b, -1, 0), runLen(a, b, 1, 0)) + 0.5) * cw;
-        var v = (Math.min(runLen(a, b, 0, -1), runLen(a, b, 0, 1)) + 0.5) * ch;
+      for (a2 = 0; a2 < NX; a2++) for (b2 = 0; b2 < NY; b2++) if (grid[a2][b2] === r) {
+        var h = (Math.min(runLen(a2, b2, -1, 0), runLen(a2, b2, 1, 0)) + 0.5) * cw;
+        var v = (Math.min(runLen(a2, b2, 0, -1), runLen(a2, b2, 0, 1)) + 0.5) * ch;
         var score = Math.min(h / need, v / 13);
-        if (Math.abs(MX0 + (a + 0.5) * cw - px) < need + 14 && Math.abs(MY1 - (b + 0.5) * ch - py) < 24) score = Math.min(score, 1);
-        if (!spot || score > spot.score) spot = { score: score, a: a, b: b };
+        if (Math.abs(MX0 + a2 * cw - px) < need + 14 && Math.abs(MY1 - b2 * ch - py) < 24) score = Math.min(score, 1);
+        if (!spot || score > spot.score) spot = { score: score, a: a2, b: b2 };
       }
       if (spot && spot.score >= 1) {
-        var t = el("text", { "class": "rlabel h" + r, x: MX0 + (spot.a + 0.5) * cw, y: MY1 - (spot.b + 0.5) * ch + 5, "text-anchor": "middle" });
+        var t = el("text", { "class": "rlabel h" + r, x: MX0 + spot.a * cw, y: MY1 - spot.b * ch + 5, "text-anchor": "middle" });
         t.textContent = RLABELS[r];
         rlabels.appendChild(t);
       }
@@ -722,10 +958,9 @@ footer { font-weight: 300; font-size: 15px; color: var(--cite); max-width: 920px
   }
   function setLine(id, x1, y1, x2, y2) { var l = document.getElementById(id); l.setAttribute("x1", x1); l.setAttribute("y1", y1); l.setAttribute("x2", x2); l.setAttribute("y2", y2); }
   function show(id, on) { document.getElementById(id).setAttribute("visibility", on ? "visible" : "hidden"); }
-  function drawMap(wc, sigma) {
-    var key = pos.join(",") + "," + x0 + "," + beta() + "," + known.join(",");
+  function drawMap(wc, sigma, map) {
     var px = mx(wc), py = my(sigma);
-    if (key !== drawn) { drawRegions(px, py); drawn = key; }   /* the regions depend on the street, beta and knowledge */
+    if (map) drawRegions(px, py, map);   /* sent only when the street, beta or knowledge change */
     dot.setAttribute("transform", "translate(" + px + " " + py + ")");
     hx.setAttribute("transform", "translate(" + px + " " + MY1 + ")");
     hy.setAttribute("transform", "translate(" + MX0 + " " + py + ")");
@@ -780,8 +1015,22 @@ footer { font-weight: 300; font-size: 15px; color: var(--cite); max-width: 920px
   });
   cEl.addEventListener("input", run);
   bEl.addEventListener("input", run);
-  run();
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(run);   /* text is measured */
+  document.getElementById("model-view").textContent = document.getElementById("model-py").textContent;
+  document.getElementById("said").textContent = "loading the model\u2026";
+  document.getElementById("bubble").setAttribute("width", 250);
+  loadPyodide().then(function (py) {
+    return py.loadPackage("numpy").then(function () {
+      py.FS.writeFile("model.py", document.getElementById("model-py").textContent);
+      py.FS.writeFile("bridge.py", document.getElementById("bridge-py").textContent);
+      py.runPython("import sys; sys.path.insert(0, '.'); from bridge import viz_state");
+      vizState = py.globals.get("viz_state");
+      run();
+      if (document.fonts && document.fonts.ready) document.fonts.ready.then(run);   /* text is measured */
+    });
+  }).catch(function (err) {
+    document.getElementById("said").textContent = "the model did not load";
+    console.error(err);
+  });
 
   var toggle = document.getElementById("layer-toggle"), layer = document.getElementById("layer");
   toggle.addEventListener("click", function () {
