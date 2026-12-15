@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Experiment</title>
+
+  <!-- jsPsych core + plugins (v7) -->
+  <script src="https://unpkg.com/jspsych@7.3.4"></script>
+  <script src="https://unpkg.com/@jspsych/plugin-survey-html-form@1.0.3"></script>
+  <script src="https://unpkg.com/@jspsych/plugin-survey-text@1.1.3"></script>
+  <script src="https://unpkg.com/@jspsych/plugin-html-button-response@1.2.0"></script>
+  <script src="https://unpkg.com/@jspsych/plugin-html-keyboard-response@1.1.3"></script>
+  <link href="https://unpkg.com/jspsych@7.3.4/css/jspsych.css" rel="stylesheet" type="text/css" />
+
+  <style>
+    .instructions { max-width: 750px; margin: 0 auto 20px auto; text-align: left; line-height: 1.5; }
+    .street-graphic { display: block; margin: 10px auto 25px auto; }
+    .gym-choices { display: flex; justify-content: center; gap: 40px; margin: 10px 0 20px 0; font-size: 20px; }
+    .gym-choices label { cursor: pointer; }
+    .gym-choices input[type="checkbox"] { transform: scale(1.4); margin-right: 8px; cursor: pointer; }
+    .answer-line { font-size: 18px; margin-bottom: 20px; }
+    .answer-blank {
+      display: inline-block; min-width: 160px; border-bottom: 1px solid #000;
+      text-align: center; padding: 0 6px;
+    }
+    .jspsych-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  </style>
+</head>
+<body></body>
+<script>
+
+  /* ============================================================
+     1. RANDOM ASSIGNMENT (hidden from participants, recorded in data)
+     ============================================================ */
+  const jsPsych = initJsPsych({
+    on_finish: function () {
+      // TODO: replace with your data-saving method (e.g. server POST, DataPipe, Pavlovia).
+      // For local testing you can uncomment the next line to download the data:
+      // jsPsych.data.get().localSave('csv', 'data.csv');
+    }
+  });
+
+  const CONDITIONS = ['low', 'medium', 'high'];
+  const condition = jsPsych.randomization.sampleWithoutReplacement(CONDITIONS, 1)[0];
+  const randomNumber = Math.random(); // uniform in [0, 1)
+
+  // Condition-specific text shown below the graphic on screen 1
+  const UNCERTAINTY_TEXT = {
+    low:    "...and you’re pretty sure about it.",
+    medium: "...but you’re a little uncertain.",
+    high:   "...but you really could be wrong."
+  };
+
+  // Gym positions on the [0,1] street. Distance B–C = 3 × distance A–B  =>  B = 0.25
+  const GYM_POS = { A: 0, B: 0.25, C: 1 };
+
+  // Attach to every row of the data file
+  jsPsych.data.addProperties({
+    condition: condition,
+    random_number: randomNumber,
+    subject_id: jsPsych.randomization.randomID(10)
+  });
+
+
+  /* ============================================================
+     2. STREET GRAPHIC (SVG)
+     Boxes sit ABOVE the street line (connected by a short tick),
+     the red X is centred ON the line, so they can never overlap.
+     ============================================================ */
+  function makeStreetSVG(x01) {
+    const W = 700, H = 170;
+    const left = 60, right = W - 60;           // pixel ends of the street
+    const lineY = 120;                          // y of the street line
+    const boxW = 50, boxH = 40, boxGap = 18;    // gap between box bottom and line
+    const xSize = 9;                            // half-size of the red X (< boxGap)
+    const toPx = p => left + p * (right - left);
+
+    let svg = `<svg class="street-graphic" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`;
+    // street line
+    svg += `<line x1="${left}" y1="${lineY}" x2="${right}" y2="${lineY}" stroke="#000" stroke-width="3"/>`;
+
+    // gyms
+    for (const [label, p] of Object.entries(GYM_POS)) {
+      const cx = toPx(p);
+      const boxTop = lineY - boxGap - boxH;
+      svg += `<line x1="${cx}" y1="${lineY - boxGap}" x2="${cx}" y2="${lineY}" stroke="#000" stroke-width="2"/>`;
+      svg += `<rect x="${cx - boxW / 2}" y="${boxTop}" width="${boxW}" height="${boxH}" fill="#fff" stroke="#000" stroke-width="2"/>`;
+      svg += `<text x="${cx}" y="${boxTop + boxH / 2 + 7}" text-anchor="middle" font-size="22" font-family="Arial, sans-serif">${label}</text>`;
+    }
+
+    // red X at the participant's random number
+    const rx = toPx(x01);
+    svg += `<line x1="${rx - xSize}" y1="${lineY - xSize}" x2="${rx + xSize}" y2="${lineY + xSize}" stroke="red" stroke-width="3"/>`;
+    svg += `<line x1="${rx - xSize}" y1="${lineY + xSize}" x2="${rx + xSize}" y2="${lineY - xSize}" stroke="red" stroke-width="3"/>`;
+    svg += `<text x="${rx}" y="${lineY + xSize + 22}" text-anchor="middle" fill="red" font-size="18" font-family="Arial, sans-serif">Sally</text>`;
+
+    svg += `</svg>`;
+    return svg;
+  }
+
+  // "A", "A and C", "A, B, and C"
+  function formatChoices(arr) {
+    if (arr.length === 0) return '';
+    if (arr.length === 1) return arr[0];
+    if (arr.length === 2) return `${arr[0]} and ${arr[1]}`;
+    return `${arr.slice(0, -1).join(', ')}, and ${arr[arr.length - 1]}`;
+  }
+
+
+  /* ============================================================
+     SCREEN 1: Text + graphic + checkbox task
+     ============================================================ */
+  const mainTask = {
+    type: jsPsychSurveyHtmlForm,
+    preamble: `
+      <div class="instructions">
+        <!-- ===== FILL IN YOUR TEXT HERE ===== -->
+        <p> Your friend Sally recently moved to the city you live in. 
+          Over the phone, she asks you “Where are places to work out?”. 
+          You know that there are three gyms, A, B, and C, on the street where she lives, all equally good. 
+          But you’re not exactly sure where on the street her house is. 
+          If you had to guess, it would be here:  
+          </p>
+        <!-- You can branch text by condition if needed, e.g. using the
+             'condition' variable when building this string. -->
+      </div>
+      ${makeStreetSVG(randomNumber)}
+      <div class="instructions">
+        <p>${UNCERTAINTY_TEXT[condition]}</p>
+        <p>What would you say in response to Sally's question?</p>
+      </div>
+    `,
+    html: `
+      <div class="gym-choices">
+        <label><input type="checkbox" name="A" class="gym-cb" value="A">A</label>
+        <label><input type="checkbox" name="B" class="gym-cb" value="B">B</label>
+        <label><input type="checkbox" name="C" class="gym-cb" value="C">C</label>
+      </div>
+      <div class="answer-line">
+        Your answer: <span id="answer-blank" class="answer-blank">&nbsp;</span>
+      </div>
+    `,
+    button_label: 'Continue',
+    autofocus: '',
+    on_load: function () {
+      const btn = document.getElementById('jspsych-survey-html-form-next');
+      const boxes = Array.from(document.querySelectorAll('.gym-cb'));
+      const blank = document.getElementById('answer-blank');
+      btn.disabled = true; // must select at least one
+
+      const update = () => {
+        const sel = boxes.filter(b => b.checked).map(b => b.value);
+        blank.innerHTML = sel.length ? formatChoices(sel) + '.' : '&nbsp;';
+        btn.disabled = sel.length === 0;
+      };
+      boxes.forEach(b => b.addEventListener('change', update));
+    },
+    data: { task: 'gym_choice' },
+    on_finish: function (data) {
+      const sel = ['A', 'B', 'C'].filter(g => data.response && data.response[g] !== undefined);
+      data.choice = sel.join(',');          // e.g. "A,C"
+      data.chose_A = sel.includes('A');
+      data.chose_B = sel.includes('B');
+      data.chose_C = sel.includes('C');
+      data.n_chosen = sel.length;
+    }
+  };
+
+
+  /* ============================================================
+     SCREEN 2: Strategy probe
+     ============================================================ */
+  const strategyProbe = {
+    type: jsPsychSurveyText,
+    questions: [{
+      prompt: 'How did you decide how to complete your question? Please describe your reasoning or strategy:',
+      name: 'strategy',
+      rows: 6,
+      columns: 70,
+      required: true   // set to false to make the response optional
+    }],
+    button_label: 'Continue',
+    data: { task: 'strategy_probe' }
+  };
+
+
+  /* ============================================================
+     SCREEN 3: Debrief
+     ============================================================ */
+  const debrief = {
+    type: jsPsychHtmlButtonResponse,
+    stimulus: `
+      <div class="instructions">
+        <h2>Debriefing</h2>
+        <p><strong>Thank you for participating!</strong></p>
+
+        <p><strong>Purpose of this study:</strong></p>
+        <p>This study investigates how people choose to answer questions under uncertainty.
+        Specifically, we are interested in whether people's answer patterns differ depending on 
+        what they think the situation of the questioner is.</p>
+
+        <p><strong>What we're studying:</strong></p>
+        <p>We hypothesize that people strategically answer questions 
+          by reasoning about the questioner's decision problem.
+          Your responses will help us understand the
+          cognitive processes underlying answer formulation.</p>
+
+        <p><strong>Confidentiality:</strong></p>
+        <p>Your responses are completely anonymous and will only be used for research purposes.
+        No identifying information has been collected.</p>
+
+        <p>If you have any questions about this research, please contact sylee423@stanford.edu or rdhawkins@stanford.edu.</p>
+      </div>
+    `,
+    choices: ['Finish and Get Completion Code'],
+    data: { task: 'debrief' }
+  };
+
+
+  /* ============================================================
+     SCREEN 4: Completion code (final screen, no way to advance)
+     ============================================================ */
+  const completion = {
+    type: jsPsychHtmlKeyboardResponse,
+    stimulus: `
+      <div class="instructions">
+        <!-- ===== FILL IN YOUR COMPLETION TEXT / CODE HERE ===== -->
+        <h2>Thank you!</h2>
+        <p>Your completion code is: <strong>[CODE]</strong></p>
+      </div>
+    `,
+    choices: "NO_KEYS",
+    data: { task: 'completion' },
+    on_start: function () {
+      // Data is complete at this point; save here if needed (the final screen never ends).
+      // e.g. saveData(jsPsych.data.get().csv());
+    }
+  };
+
+
+  jsPsych.run([mainTask, strategyProbe, debrief, completion]);
+</script>
+</html>
