@@ -102,8 +102,8 @@
   function formatChoices(arr) {
     if (arr.length === 0) return '';
     if (arr.length === 1) return arr[0];
-    if (arr.length === 2) return `${arr[0]} and ${arr[1]}`;
-    return `${arr.slice(0, -1).join(', ')}, and ${arr[arr.length - 1]}`;
+    if (arr.length === 2) return `${arr[0]} or ${arr[1]}`;
+    return `${arr.slice(0, -1).join(', ')}, or ${arr[arr.length - 1]}`;
   }
 
 
@@ -173,7 +173,7 @@
   const strategyProbe = {
     type: jsPsychSurveyText,
     questions: [{
-      prompt: 'How did you decide how to complete your question? Please describe your reasoning or strategy:',
+      prompt: 'How did you decide how to complete your answer? Please describe your reasoning or strategy:',
       name: 'strategy',
       rows: 6,
       columns: 70,
