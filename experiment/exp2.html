@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Experiment</title>
+
+  <!-- jsPsych core + plugins (v7) -->
+  <script src="https://unpkg.com/jspsych@7.3.4"></script>
+  <script src="https://unpkg.com/@jspsych/plugin-html-button-response@1.2.0"></script>
+  <script src="https://unpkg.com/@jspsych/plugin-html-keyboard-response@1.1.3"></script>
+  <link href="https://unpkg.com/jspsych@7.3.4/css/jspsych.css" rel="stylesheet" type="text/css" />
+
+  <style>
+    .instructions { max-width: 750px; margin: 0 auto 20px auto; text-align: left; line-height: 1.5; }
+
+    /* ---- Stimulus layout: two cards side by side ---- */
+    .stimulus-pair { display: flex; justify-content: center; gap: 80px; margin: 20px 0 30px 0; }
+    .card-block { display: flex; flex-direction: column; align-items: center; }
+    .card-label { font-size: 20px; font-weight: bold; margin-bottom: 12px; }
+
+    /* Each card is a square split into a 2x2 grid of equal squares */
+    .card {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      grid-template-rows: 1fr 1fr;
+      width: 220px; height: 220px;
+      border: 3px solid #000;
+    }
+    .cell {
+      border: 1.5px solid #000;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 64px; font-weight: bold; color: #fff;
+      font-family: Arial, sans-serif;
+    }
+    .blue  { background: #1f5fd1; }
+    .red   { background: #d62828; }
+    .green { background: #2a9d3f; }
+    .gray  { background: #9e9e9e; }
+
+    .sentence { font-size: 22px; max-width: 700px; margin: 0 auto 25px auto; line-height: 1.4; }
+    .jspsych-html-button-response-btngroup .jspsych-btn { min-width: 110px; font-size: 18px; margin: 0 15px; }
+
+    .trial-counter { font-size: 14px; color: #777; margin-bottom: 10px; }
+  </style>
+</head>
+<body></body>
+<script>
+
+  const jsPsych = initJsPsych({
+    on_finish: function () {
+      // TODO: replace with your data-saving method (e.g. server POST, DataPipe, Pavlovia).
+      // For local testing you can uncomment the next line to download the data:
+      // jsPsych.data.get().localSave('csv', 'data.csv');
+    }
+  });
+
+  jsPsych.data.addProperties({
+    subject_id: jsPsych.randomization.randomID(10)
+  });
+
+
+  /* ============================================================
+     STIMULI
+     Each card is listed in reading order: [top-left, top-right, bottom-left, bottom-right].
+     Allowed values: 'blue', 'red', 'green', 'gray', or 'unknown' (gray with "?").
+     sentence: the sentence participants judge as True or False.
+     ============================================================ */
+  const STIMULI = [ 
+    /*9 target (MS) stimuli*/
+    {
+      type: 'target',
+      actual:  ['blue', 'blue',  'blue',  'red'],
+      beliefs: ['blue', 'green', 'blue',  'red'],
+      sentence: 'John knows which squares are blue.'
+    },
+    {
+      type: 'target',
+      actual:  ['green', 'blue',  'blue',  'blue'],
+      beliefs: ['red', 'blue', 'blue',  'red'],
+      sentence: 'John knows which squares are blue.'
+    },
+    {
+      type: 'target',
+      actual:  ['blue', 'blue',  'green',  'blue'],
+      beliefs: ['blue', 'blue', 'green',  'red'],
+      sentence: 'John knows which squares are blue.'
+    },
+    {
+      type: 'target',
+      actual:  ['green', 'green',  'green',  'blue'],
+      beliefs: ['red', 'green', 'green',  'red'],
+      sentence: 'John knows which squares are green.'
+    },
+    {
+      type: 'target',
+      actual:  ['green', 'red',  'green',  'green'],
+      beliefs: ['blue', 'red', 'green',  'green'],
+      sentence: 'John knows which squares are green.'
+    },
+    {
+      type: 'target',
+      actual:  ['green', 'green',  'red',  'green'],
+      beliefs: ['red', 'green', 'red',  'green'],
+      sentence: 'John knows which squares are green.'
+    },
+    {
+      type: 'target',
+      actual:  ['blue', 'red',  'red',  'red'],
+      beliefs: ['green', 'red', 'blue',  'red'],
+      sentence: 'John knows which squares are red.'
+    },
+    {
+      type: 'target',
+      actual:  ['red', 'green',  'red',  'red'],
+      beliefs: ['red', 'green', 'green',  'red'],
+      sentence: 'John knows which squares are red.'
+    },
+    {
+      type: 'target',
+      actual:  ['red', 'red',  'red',  'green'],
+      beliefs: ['red', 'green', 'red',  'blue'],
+      sentence: 'John knows which squares are red.'
+    },
+    /*3 WE stimuli*/
+    {
+      type: 'WE',
+      actual:  ['blue', 'blue', 'green', 'red'],
+      beliefs: ['blue', 'blue', 'green', 'blue'],
+      sentence: 'John knows which squares are blue.'
+    },
+    {
+      type: 'WE',
+      actual:  ['blue', 'green', 'green', 'red'],
+      beliefs: ['blue', 'green', 'green', 'green'],
+      sentence: 'John knows which squares are green.'
+    },
+    {
+      type: 'WE',
+      actual:  ['green', 'red', 'green', 'red'],
+      beliefs: ['red', 'red', 'blue', 'red'],
+      sentence: 'John knows which squares are red.'
+    },
+    /*6 IE stimuli*/
+    {
+      type: 'IE',
+      actual:  ['blue', 'blue', 'red',   'red'],
+      beliefs: ['blue', 'blue', 'green', 'unknown'],
+      sentence: 'John knows which squares are blue.'
+    },
+    {
+      type: 'IE',
+      actual:  ['green', 'blue', 'red',   'blue'],
+      beliefs: ['unknown', 'blue', 'unknown', 'blue'],
+      sentence: 'John knows which squares are blue.'
+    },
+    {
+      type: 'IE',
+      actual:  ['red', 'blue', 'green',   'green'],
+      beliefs: ['blue', 'unknown', 'green', 'green'],
+      sentence: 'John knows which squares are green.'
+    },
+    {
+      type: 'IE',
+      actual:  ['green', 'red', 'red',   'green'],
+      beliefs: ['green', 'unknown', 'unknown', 'green'],
+      sentence: 'John knows which squares are green.'
+    },
+    {
+      type: 'IE',
+      actual:  ['green', 'red', 'blue',   'red'],
+      beliefs: ['unknown', 'red', 'blue', 'red'],
+      sentence: 'John knows which squares are red.'
+    },
+    {
+      type: 'IE',
+      actual:  ['green', 'red', 'red',   'blue'],
+      beliefs: ['unknown', 'red', 'red', 'unknown'],
+      sentence: 'John knows which squares are red.'
+    },
+    /*6 SE true controls*/
+    {
+      type: 'true_control',
+      actual:  ['blue', 'blue', 'green', 'red'],
+      beliefs: ['blue', 'blue', 'green', 'red'],
+      sentence: 'John knows which squares are blue.'
+    },
+    {
+      type: 'true_control',
+      actual:  ['blue', 'blue', 'blue', 'red'],
+      beliefs: ['blue', 'blue', 'blue', 'green'],
+      sentence: 'John knows which squares are blue.'
+    },
+    {
+      type: 'true_control',
+      actual:  ['red', 'green', 'green', 'blue'],
+      beliefs: ['blue', 'green', 'green', 'red'],
+      sentence: 'John knows which squares are green.'
+    },
+    {
+      type: 'true_control',
+      actual:  ['blue', 'green', 'green', 'green'],
+      beliefs: ['blue', 'green', 'green', 'green'],
+      sentence: 'John knows which squares are green.'
+    },
+    {
+      type: 'true_control',
+      actual:  ['red', 'green', 'green', 'red'],
+      beliefs: ['red', 'green', 'green', 'red'],
+      sentence: 'John knows which squares are red.'
+    },
+    {
+      type: 'true_control',
+      actual:  ['red', 'blue', 'red', 'red'],
+      beliefs: ['red', 'green', 'red', 'red'],
+      sentence: 'John knows which squares are red.'
+    },
+    /*15 non-epistemic true controls*/
+    {
+      type: 'true_control',
+      actual:  ['blue', 'blue', 'green', 'red'],
+      beliefs: ['red', 'blue', 'unknown', 'red'],
+      sentence: 'The top squares in the actual card are blue.'
+    },
+    {
+      type: 'true_control',
+      actual:  ['red', 'red', 'blue', 'blue'],
+      beliefs: ['blue', 'green', 'blue', 'red'],
+      sentence: 'The bottom squares in the actual card are blue.'
+    },
+    {
+      type: 'true_control',
+      actual:  ['blue', 'red', 'blue', 'green'],
+      beliefs: ['blue', 'red', 'green', 'red'],
+      sentence: 'The left squares in the actual card are blue.'
+    },
+    {
+      type: 'true_control',
+      actual:  ['blue', 'green', 'blue', 'green'],
+      beliefs: ['unknown', 'unknown', 'green', 'red'],
+      sentence: 'The left squares in the actual card are blue.'
+    },
+    {
+      type: 'true_control',
+      actual:  ['green', 'blue', 'red', 'blue'],
+      beliefs: ['green', 'blue', 'red', 'blue'],
+      sentence: 'The right squares in the actual card are blue.'
+    },
+    {
+      type: 'true_control',
+      actual:  ['green', 'green', 'red', 'blue'],
+      beliefs: ['blue', 'green', 'green', 'green'],
+      sentence: 'The top squares in the actual card are green.'
+    },
+    {
+      type: 'true_control',
+      actual:  ['green', 'green', 'blue', 'red'],
+      beliefs: ['red', 'blue', 'green', 'red'],
+      sentence: 'The top squares in the actual card are green.'
+    },
+    {
+      type: 'true_control',
+      actual:  ['blue', 'blue', 'green', 'green'],
+      beliefs: ['red', 'red', 'green', 'unknown'],
+      sentence: 'The bottom squares in the actual card are green.'
+    },
+    {
+      type: 'true_control',
+      actual:  ['green', 'blue', 'green', 'red'],
+      beliefs: ['blue', 'blue', 'green', 'red'],
+      sentence: 'The left squares in the actual card are green.'
+    },
+    {
+      type: 'true_control',
+      actual:  ['red', 'green', 'blue', 'green'],
+      beliefs: ['unknown', 'blue', 'green', 'unknown'],
+      sentence: 'The right squares in the actual card are green.'
+    },
+    {
+      type: 'true_control',
+      actual:  ['red', 'red', 'blue', 'green'],
+      beliefs: ['unknown', 'blue', 'unknown', 'red'],
+      sentence: 'The top squares in the actual card are red.'
+    },
+    {
+      type: 'true_control',
+      actual:  ['blue', 'green', 'red', 'red'],
+      beliefs: ['blue', 'red', 'red', 'red'],
+      sentence: 'The bottom squares in the actual card are red.'
+    },
+    {
+      type: 'true_control',
+      actual:  ['green', 'blue', 'red', 'red'],
+      beliefs: ['green', 'unknown', 'green', 'red'],
+      sentence: 'The bottom squares in the actual card are red.'
+    },
+    {
+      type: 'true_control',
+      actual:  ['red', 'blue', 'red', 'blue'],
+      beliefs: ['red', 'green', 'unknown', 'unknown'],
+      sentence: 'The left squares in the actual card are red.'
+    },
+    {
+      type: 'true_control',
+      actual:  ['blue', 'red', 'green', 'red'],
+      beliefs: ['blue', 'unknown', 'green', 'red'],
+      sentence: 'The right squares in the actual card are red.'
+    },
+    /*6 epistemic false controls*/
+    {
+      type: 'false_control',
+      actual:  ['blue',  'red', 'blue', 'green'],
+      beliefs: ['green', 'blue',  'red',  'green'],
+      sentence: 'John knows which cards are blue.'
+    },
+    {
+      type: 'false_control',
+      actual:  ['blue',  'red', 'green', 'blue'],
+      beliefs: ['green', 'blue',  'blue',  'green'],
+      sentence: 'John knows which cards are blue.'
+    },
+    {
+      type: 'false_control',
+      actual:  ['red',  'blue', 'green', 'green'],
+      beliefs: ['green', 'red',  'blue',  'blue'],
+      sentence: 'John knows which cards are green.'
+    },
+    {
+      type: 'false_control',
+      actual:  ['green',  'green', 'green', 'red'],
+      beliefs: ['red', 'red',  'blue',  'green'],
+      sentence: 'John knows which cards are green.'
+    },
+    {
+      type: 'false_control',
+      actual:  ['blue',  'blue', 'red', 'red'],
+      beliefs: ['red', 'red',  'green',  'blue'],
+      sentence: 'John knows which cards are red.'
+    },
+    {
+      type: 'false_control',
+      actual:  ['red',  'blue', 'green', 'red'],
+      beliefs: ['green', 'red',  'blue',  'green'],
+      sentence: 'John knows which cards are red.'
+    },
+    /*15 non-epistemic false controls*/
+    {
+      type: 'false_control',
+      actual:  ['red',  'green', 'blue', 'red'],
+      beliefs: ['red', 'red',  'green',  'blue'],
+      sentence: 'The top squares in the actual card are blue.'
+    },
+    {
+      type: 'false_control',
+      actual:  ['blue',  'red', 'green', 'green'],
+      beliefs: ['blue', 'unknown',  'blue',  'green'],
+      sentence: 'The bottom squares in the actual card are blue.'
+    },
+    {
+      type: 'false_control',
+      actual:  ['green',  'blue', 'red', 'red'],
+      beliefs: ['green', 'unknown',  'blue',  'unknown'],
+      sentence: 'The left squares in the actual card are blue.'
+    },
+    {
+      type: 'false_control',
+      actual:  ['red',  'red', 'red', 'green'],
+      beliefs: ['green', 'red',  'green',  'green'],
+      sentence: 'The right squares in the actual card are blue.'
+    },
+    {
+      type: 'false_control',
+      actual:  ['blue',  'green', 'green', 'green'],
+      beliefs: ['green', 'blue',  'blue',  'red'],
+      sentence: 'The right squares in the actual card are blue.'
+    },
+    {
+      type: 'false_control',
+      actual:  ['blue',  'blue', 'green', 'blue'],
+      beliefs: ['unknown', 'unknown',  'blue',  'red'],
+      sentence: 'The top squares in the actual card are green.'
+    },
+    {
+      type: 'false_control',
+      actual:  ['red',  'blue', 'green', 'green'],
+      beliefs: ['green', 'green',  'blue',  'green'],
+      sentence: 'The top squares in the actual card are green.'
+    },
+    {
+      type: 'false_control',
+      actual:  ['red',  'blue', 'red', 'blue'],
+      beliefs: ['red', 'unknown',  'blue',  'green'],
+      sentence: 'The bottom squares in the actual card are green.'
+    },
+    {
+      type: 'false_control',
+      actual:  ['blue',  'blue', 'blue', 'green'],
+      beliefs: ['green', 'red',  'blue',  'green'],
+      sentence: 'The left squares in the actual card are green.'
+    },
+    {
+      type: 'false_control',
+      actual:  ['green',  'red', 'green', 'red'],
+      beliefs: ['green', 'green',  'blue',  'red'],
+      sentence: 'The right squares in the actual card are green.'
+    },
+    {
+      type: 'false_control',
+      actual:  ['blue',  'green', 'green', 'red'],
+      beliefs: ['red', 'red',  'red',  'green'],
+      sentence: 'The top squares in the actual card are red.'
+    },
+    {
+      type: 'false_control',
+      actual:  ['red',  'blue', 'blue', 'blue'],
+      beliefs: ['green', 'unknown',  'red',  'green'],
+      sentence: 'The bottom squares in the actual card are red.'
+    },
+    {
+      type: 'false_control',
+      actual:  ['green',  'blue', 'blue', 'red'],
+      beliefs: ['green', 'red',  'blue',  'green'],
+      sentence: 'The left squares in the actual card are red.'
+    },
+    {
+      type: 'false_control',
+      actual:  ['green',  'red', 'green', 'blue'],
+      beliefs: ['red', 'unknown',  'blue',  'red'],
+      sentence: 'The left squares in the actual card are red.'
+    },
+    {
+      type: 'false_control',
+      actual:  ['red',  'blue', 'green', 'green'],
+      beliefs: ['blue', 'red',  'green',  'green'],
+      sentence: 'The right squares in the actual card are red.'
+    }
+  ];
+
+  const N_TRIALS = 60;
+
+
+  /* ============================================================
+     DRAWING HELPERS
+     ============================================================ */
+  function makeCard(cells) {
+    const inner = cells.map(c =>
+      c === 'unknown'
+        ? `<div class="cell gray">?</div>`
+        : `<div class="cell ${c}"></div>`
+    ).join('');
+    return `<div class="card">${inner}</div>`;
+  }
+
+  function makeStimulus(stim) {
+    return `
+      <div class="stimulus-pair">
+        <div class="card-block">
+          <div class="card-label">The actual card</div>
+          ${makeCard(stim.actual)}
+        </div>
+        <div class="card-block">
+          <div class="card-label">John’s beliefs</div>
+          ${makeCard(stim.beliefs)}
+        </div>
+      </div>
+    `;
+  }
+
+
+  /* ============================================================
+     SCREEN 1: Instructions
+     ============================================================ */
+  const instructions = {
+    type: jsPsychHtmlButtonResponse,
+    stimulus: `
+      <div class="instructions">
+        <!-- ===== FILL IN YOUR INSTRUCTIONS HERE ===== -->
+        <h2>Instructions</h2>
+        <p>John is playing a card game to train his memory. 
+          Each turn, he picks a card, quickly looks at it and flips it. 
+          John tries to recall what he saw on the card. 
+          Then he looks at the card again, and checks if he was right. 
+          You will see the card, and how John remembered the card before checking it. 
+          Using this information, you will have to judge 
+          whether some sentences about the card and John's knowledge are true or false. 
+          All cards are made up of 4 squares, each of which can be red, green or blue.</p>
+      </div>
+    `,
+    choices: ['Continue'],
+    data: { task: 'instructions' }
+  };
+
+
+  /* ============================================================
+     SCREENS 2–61: Stimulus trials
+     ============================================================ */
+  const trialList = jsPsych.randomization.repeat(STIMULI, 1);
+
+
+  const stimulusTrials = trialList.map((stim, i) => ({
+    type: jsPsychHtmlButtonResponse,
+    stimulus: `
+      <div class="trial-counter">${i + 1} / ${N_TRIALS}</div>
+      ${makeStimulus(stim)}
+      <div class="sentence">${stim.sentence}</div>
+    `,
+    choices: ['True', 'False'],
+    data: {
+      task: 'stimulus',
+      trial_index_in_block: i + 1,
+      stim_type: stim.type,
+      actual: stim.actual.join(','),
+      beliefs: stim.beliefs.join(','),
+      sentence: stim.sentence
+    },
+    on_finish: function (data) {
+      // jsPsych records the button index (0 = True, 1 = False); also store it as a label
+      data.answer = data.response === 0 ? 'True' : 'False';
+    }
+  }));
+
+
+  /* ============================================================
+     Debrief
+     ============================================================ */
+  const debrief = {
+    type: jsPsychHtmlButtonResponse,
+    stimulus: `
+      <div class="instructions">
+        <!-- ===== FILL IN YOUR DEBRIEF TEXT HERE ===== -->
+        <h2>Debriefing</h2>
+        <p>[Debrief text goes here.]</p>
+      </div>
+    `,
+    choices: ['Finish and Get Completion Code'],
+    data: { task: 'debrief' }
+  };
+
+
+  /* ============================================================
+     Completion code (final screen, no way to advance)
+     ============================================================ */
+  const completion = {
+    type: jsPsychHtmlKeyboardResponse,
+    stimulus: `
+      <div class="instructions">
+        <!-- ===== FILL IN YOUR COMPLETION TEXT / CODE HERE ===== -->
+        <h2>Thank you!</h2>
+        <p>Your completion code is: <strong>[CODE]</strong></p>
+      </div>
+    `,
+    choices: "NO_KEYS",
+    data: { task: 'completion' },
+    on_start: function () {
+      // Data is complete at this point; save here if needed (the final screen never ends).
+      // e.g. saveData(jsPsych.data.get().csv());
+    }
+  };
+
+
+  jsPsych.run([instructions, ...stimulusTrials, debrief, completion]);
+</script>
+</html>
